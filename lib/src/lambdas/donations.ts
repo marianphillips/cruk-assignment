@@ -1,8 +1,10 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { PublishCommand, SNSClient } from '@aws-sdk/client-sns';
 
 const dynamo = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const sns = new SNSClient({});
 
 export const donationHandler = async (event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> => {
   let userId: unknown;
@@ -29,6 +31,14 @@ export const donationHandler = async (event: APIGatewayProxyEvent): Promise<APIG
 
     const donationCount = Attributes?.donationCount as number;
     console.log(JSON.stringify({ message: 'Donation recorded', userId, donationCount }));
+
+    if (donationCount >= 2) {
+      await sns.send(new PublishCommand({
+        TopicArn: process.env.TOPIC_ARN,
+        Message: JSON.stringify({ userId, message: 'Thank you for your generous donations!' }),
+      }));
+      console.log(JSON.stringify({ message: 'Thank you message sent', userId }));
+    }
 
     const message = donationCount > 1
       ? `Thank you for your ${donationCount} donations!`

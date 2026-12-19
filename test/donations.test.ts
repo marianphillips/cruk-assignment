@@ -1,15 +1,18 @@
 import { APIGatewayProxyEvent } from 'aws-lambda';
 import { mockClient } from 'aws-sdk-client-mock';
 import { DynamoDBDocumentClient, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { PublishCommand, SNSClient } from '@aws-sdk/client-sns';
 import { donationHandler } from '../lib/src/lambdas/donations';
 
 const dynamoMock = mockClient(DynamoDBDocumentClient);
+const snsMock = mockClient(SNSClient);
 
 const request = (body: string | null) => ({ body } as APIGatewayProxyEvent);
 
 describe('donationHandler', () => {
   beforeEach(() => {
     dynamoMock.reset();
+    snsMock.reset();
     process.env.TABLE_NAME = 'donations-table';
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -73,6 +76,32 @@ describe('donationHandler', () => {
 
     expect(result.statusCode).toBe(200);
     expect(JSON.parse(result.body).message).toBe('Thank you for your 3 donations!');
+  });
+
+  test('should send a thank you message on the second donation', async () => {
+    dynamoMock.on(UpdateCommand).resolves({ Attributes: { donationCount: 2 } });
+    snsMock.on(PublishCommand).resolves({});
+
+    await donationHandler(request(JSON.stringify({ userId: 'user-1' })));
+
+    expect(snsMock.commandCalls(PublishCommand)).toHaveLength(1);
+  });
+
+  test('should send a thank you message on later donations', async () => {
+    dynamoMock.on(UpdateCommand).resolves({ Attributes: { donationCount: 3 } });
+    snsMock.on(PublishCommand).resolves({});
+
+    await donationHandler(request(JSON.stringify({ userId: 'user-1' })));
+
+    expect(snsMock.commandCalls(PublishCommand)).toHaveLength(1);
+  });
+
+  test('should not send a thank you message on the first donation', async () => {
+    dynamoMock.on(UpdateCommand).resolves({ Attributes: { donationCount: 1 } });
+
+    await donationHandler(request(JSON.stringify({ userId: 'user-1' })));
+
+    expect(snsMock.commandCalls(PublishCommand)).toHaveLength(0);
   });
 
   test('should return 500 when database fails', async () => {
