@@ -3,10 +3,9 @@ import { Template } from 'aws-cdk-lib/assertions';
 import { RecruitmentNodejsTestStack } from '../lib/stacks/recruitment-nodejs-test-stack';
 
 describe('RecruitmentNodejsTestStack', () => {
-  test('Empty Stack', () => {
+  test('creates the donation lambda', () => {
     const app = new App();
     const stack = new RecruitmentNodejsTestStack(app, 'MyTestStack');
-    const template = Template.fromStack(stack);
-    expect(template.toJSON().Resources ?? {}).toEqual({});
+    Template.fromStack(stack).resourceCountIs('AWS::Lambda::Function', 1);
   });
 });
