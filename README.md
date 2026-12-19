@@ -1,51 +1,67 @@
-# CRUK Node.js Recruitment Assignment
+# CRUK Donations Service
 
-**Note - for the Python version of this exercise please click [[HERE](https://github.com/CRUKorg/cruk-backend-assignment/tree/python-version)]**
+A serverless Node.js/TypeScript service on AWS that counts how many donations a user has made and publishes a thank you message once they have made 2 or more donations.
 
-## Functional Requirements
+## How it works
 
-- Build a service in Node.js that can be deployed to AWS.
-- The service should expose an API that can be consumed from any client.
-- The service should check how many donations a user has made and send them a special thank you message if they make 2 or more donations.
+```mermaid
+flowchart LR
+    Client -->|"POST /donation { userId }"| APIGW[API Gateway]
+    APIGW --> Lambda[Donation Lambda]
+    Lambda -->|"ADD donationCount 1"| DynamoDB[(DynamoDB<br/>Donations table)]
+    DynamoDB -->|new count| Lambda
+    Lambda -->|"count >= 2"| SNS[SNS<br/>Thank you topic]
+```
 
-## Output Package Requirements
+A client sends `POST /donation` with a `userId`, and the Lambda atomically increments that user's `donationCount` in DynamoDB, creating the user if they don't exist yet. When the count is 2 or more, the Lambda publishes a thank you message to an SNS topic, and the response returns the user's donation count with a thank you message.
 
-Please check the specific Output Package requirements for the engineering role you are applying for [HERE](./docs)
+Logs are written to CloudWatch as structured JSON.
 
-### FAQ's
+The infrastructure is defined with the AWS CDK in two stacks:
 
-*Any client - what are the clients?*
+- `DonationsDynamoDBStack`: the DynamoDB table (partition key `userId`, on-demand billing)
+- `RecruitmentNodejsTestStack`: API Gateway, the Lambda (Node.js 24) and the SNS topic
 
-A client is a consumer of the API (e.g. web app, another backend service, a mobile app, etc). In this case "Any client" means for us, the API can and should be implemented independently of who/what is going to consume it.
+## Prerequisites
 
-*Does this sit behind an API Gateway?*
+- Node.js 24 (`nvm use` reads `.nvmrc`)
+- AWS CLI with credentials configured, for deployment only
 
-Whilst this is not strictly required, it’s just one of various solutions on AWS for exposing your API.
+## Setup
 
-*How is authentication performed?*
+```bash
+npm install
+```
 
-We are not looking at the implementation of the authentication in the code challenge.
+## Test
 
-*Will the API receive a token in the header (JWT with authentication service defined)?*
+```bash
+npm test
+```
 
-Not necessarily, as per the answer above the authentication is not required for this task.
+The handler tests mock DynamoDB and SNS, so they don't need an AWS account.
 
-*Will only certain roles be able to call the API (e.g., AWS IAM Permissions with AWS API Gateway)?*
+## Deploy
 
-Again, no authorization or permissions are expected to be set for the coding challenge. We can discuss these things during the F2F interview.
+```bash
+aws login                # or aws sso login / aws configure
+npx cdk bootstrap        # once per AWS account and region
+npx cdk synth            # optional: build the CloudFormation templates locally
+npx cdk deploy --all
+```
 
-*Will I need to persist donations data in a database?*
+The API URL is printed as a stack output when the deploy finishes.
 
-Most candidates have used an in-memory store which saves them time to provision and deploy machines/databases. If you want to use a specific data store we don’t have any objection.
+To receive the thank you messages, subscribe an email address to the SNS topic in the AWS console and confirm the subscription email.
 
-*Is there a standardised/preferred method of logging?*
+To remove everything:
 
-We don’t expect the coding challenge to be production-ready and ship logs anywhere but having basic error handling is considered a minimum requirement. You will definitely get extra points if you handle and log successfully edge-cases and critical paths (e.g. fatal errors).
+```bash
+npx cdk destroy --all
+```
 
-*In terms of deploying to AWS, should I include a build pipeline or can that be done manually?*
+## Potential improvements
 
-Do it manually, it's a one-time thing.
-
-*Can we implement this using AWS Lambda?*
-
-Absolutely! Show us your AWS skills.
+- **Avoid counting duplicates:** a retried request is counted twice. Accept a `donationId` and use a conditional write so duplicates are ignored.
+- **Decouple notifications:** if SNS fails after DynamoDB succeeds, the donation is counted but the request returns `500`. Publishing from a DynamoDB Stream would separate the two and give automatic retries.
+- **Delivering the message to the user:** SNS topics broadcast to every subscriber. A downstream service would subscribe to the topic, look up the user's contact details and send the message to them, for example by email via SES.
